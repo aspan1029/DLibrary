@@ -1,16 +1,15 @@
---// DLibrary
+--// DLibrary v2.0.0
 --// UI library Roblox untuk developer, dijalankan di client.
 --// Pasang sebagai ModuleScript bernama "DLibrary" di ReplicatedStorage.
 --//
---// Contoh pemakaian (LocalScript):
---//   local ReplicatedStorage = game:GetService("ReplicatedStorage")
---//   local DLibrary = require(ReplicatedStorage:WaitForChild("DLibrary"))
---//   local Window = DLibrary:CreateWindow({ Title = "DLibrary", Subtitle = "UI Library", ToggleKey = Enum.KeyCode.RightControl })
---//   local Tab = Window:AddTab({ Title = "General", Icon = "home" })
---//   local Section = Tab:AddSection("Example Controls")
---//   Section:AddToggle({ Title = "Example Toggle", Default = false, Callback = function(v) print(v) end })
---//
---// Logo mengambang selalu tampil. Ketuk logo untuk membuka atau menutup window.
+--// Fitur utama:
+--//   - Logo D mengambang: ketuk untuk membuka atau menutup window
+--//   - Ikon kustom lewat rbxassetid. Kalau Icon kosong atau tidak valid, logo D dipakai
+--//   - Tema Dark, Light, atau tema kustom (tabel warna)
+--//   - Flags: widget bisa dibaca dan diatur dari luar lewat Window:GetFlag / SetFlag
+--//   - Notifikasi bertipe (info, success, warning, error) dengan ikon opsional
+--//   - Layout responsif: sidebar di layar lebar, baris tab di layar sempit/portrait
+--//   - Umpan balik sentuh: efek tekan dan hover di desktop
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -19,7 +18,7 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local DLibrary = {}
-DLibrary.Version = "1.0.0"
+DLibrary.Version = "2.0.0"
 DLibrary._active = nil
 
 local Window = {}
@@ -32,18 +31,20 @@ local Section = {}
 Section.__index = Section
 
 --// Konstanta
-local BASE_WINDOW_SIZE = Vector2.new(760, 480)
-local TITLE_HEIGHT = 44
-local TAB_BAR_HEIGHT = 44
-local SIDEBAR_WIDTH = 168
-local ROW_HEIGHT = 34
+local BASE_WINDOW_SIZE = Vector2.new(780, 500)
+local TITLE_HEIGHT = 46
+local TAB_BAR_HEIGHT = 50
+local SIDEBAR_WIDTH = 180
+local ROW_HEIGHT = 36
 local COMPACT_WIDTH = 640
 local COMPACT_TOP = 68
 local LOGO_SIZE = 46
 local LOGO_OFFSET = 12
 local MAX_NOTIFICATIONS = 4
 local MAX_NOTIFICATION_TIME = 30
-local ANIM_TIME = 0.16
+local ANIM_TIME = 0.18
+local FAST_TIME = 0.1
+local ICON_PREFIXES = { "rbxassetid://", "rbxasset://", "rbxthumb://" }
 
 local GUI_CLASSES = {
 	Frame = true,
@@ -67,21 +68,56 @@ local GLOSS_GRADIENT = NumberSequence.new({
 	NumberSequenceKeypoint.new(1, 1),
 })
 
---// Theme
-DLibrary.Themes = {
-	Dark = {
-		Background = Color3.fromRGB(15, 20, 28),
-		Surface = Color3.fromRGB(22, 29, 39),
-		SurfaceRaised = Color3.fromRGB(31, 41, 53),
-		Border = Color3.fromRGB(44, 56, 71),
-		TextPrimary = Color3.fromRGB(242, 245, 249),
-		TextSecondary = Color3.fromRGB(152, 164, 179),
-		Accent = Color3.fromRGB(255, 182, 41),
-		OnAccent = Color3.fromRGB(26, 18, 6),
-		Danger = Color3.fromRGB(229, 72, 77),
-		Knob = Color3.fromRGB(255, 255, 255),
-	},
+--// Tipe notifikasi: nama -> token warna di palette
+local NOTIFY_TYPES = {
+	info = "Info",
+	success = "Success",
+	warning = "Warning",
+	error = "Danger",
 }
+
+--// Tema
+local DARK = {
+	Background = Color3.fromRGB(15, 20, 28),
+	Surface = Color3.fromRGB(22, 29, 39),
+	SurfaceRaised = Color3.fromRGB(31, 41, 53),
+	Border = Color3.fromRGB(44, 56, 71),
+	TextPrimary = Color3.fromRGB(242, 245, 249),
+	TextSecondary = Color3.fromRGB(152, 164, 179),
+	Accent = Color3.fromRGB(255, 182, 41),
+	OnAccent = Color3.fromRGB(26, 18, 6),
+	Danger = Color3.fromRGB(229, 72, 77),
+	Success = Color3.fromRGB(61, 220, 151),
+	Warning = Color3.fromRGB(255, 182, 41),
+	Info = Color3.fromRGB(102, 170, 255),
+	Knob = Color3.fromRGB(255, 255, 255),
+}
+
+local LIGHT = {
+	Background = Color3.fromRGB(244, 246, 250),
+	Surface = Color3.fromRGB(255, 255, 255),
+	SurfaceRaised = Color3.fromRGB(236, 240, 246),
+	Border = Color3.fromRGB(208, 216, 227),
+	TextPrimary = Color3.fromRGB(24, 30, 40),
+	TextSecondary = Color3.fromRGB(96, 108, 124),
+	Accent = Color3.fromRGB(230, 140, 0),
+	OnAccent = Color3.fromRGB(255, 255, 255),
+	Danger = Color3.fromRGB(200, 40, 50),
+	Success = Color3.fromRGB(30, 150, 90),
+	Warning = Color3.fromRGB(200, 130, 0),
+	Info = Color3.fromRGB(40, 110, 220),
+	Knob = Color3.fromRGB(255, 255, 255),
+}
+
+DLibrary.Themes = {
+	Dark = DARK,
+	Light = LIGHT,
+}
+
+local PALETTE_KEYS = {}
+for key in pairs(DARK) do
+	PALETTE_KEYS[key] = true
+end
 
 --// Utilities
 local function fail(message)
@@ -129,6 +165,10 @@ local function isKeyCode(value)
 	return typeof(value) == "EnumItem" and value.EnumType == Enum.KeyCode
 end
 
+local function isPointer(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+end
+
 local function assertAlive(window)
 	if window._destroyed then
 		fail("Window ini sudah di-destroy dan tidak bisa dipakai lagi.")
@@ -153,6 +193,82 @@ local function themeNames()
 	end
 	table.sort(names)
 	return names
+end
+
+--// Ikon: menerima URL Roblox atau angka asset. Nilai lain menghasilkan nil (logo D dipakai).
+local function resolveIcon(value, name)
+	if value == nil or value == "" then
+		return nil
+	end
+	if typeof(value) == "number" then
+		return "rbxassetid://" .. tostring(math.floor(value))
+	end
+	expectType(value, "string", name)
+	for _, prefix in ipairs(ICON_PREFIXES) do
+		if string.sub(value, 1, #prefix) == prefix then
+			return value
+		end
+	end
+	if string.match(value, "^%d+$") then
+		return "rbxassetid://" .. value
+	end
+	warn(string.format(
+		"[DLibrary] '%s' (%s) bukan URL Roblox yang didukung (rbxassetid://, rbxasset://, rbxthumb://). Logo D dipakai sebagai gantinya.",
+		name,
+		value
+	))
+	return nil
+end
+
+--// Tema: string nama, atau tabel { Base = "Dark", Accent = Color3, ... }
+local function resolveTheme(value)
+	if value == nil then
+		return DLibrary.Themes.Dark, "Dark"
+	end
+	if typeof(value) == "string" then
+		local palette = DLibrary.Themes[value]
+		if not palette then
+			fail(string.format("Theme '%s' tidak dikenal. Pilihan: %s.", value, table.concat(themeNames(), ", ")))
+		end
+		return palette, value
+	end
+	expectType(value, "table", "Theme")
+	local baseName = optionalString(value.Base, "Theme.Base", "Dark")
+	local base = DLibrary.Themes[baseName]
+	if not base then
+		fail(string.format("Theme.Base '%s' tidak dikenal.", baseName))
+	end
+	local palette = {}
+	for key, color in pairs(base) do
+		palette[key] = color
+	end
+	for key, color in pairs(value) do
+		if key ~= "Base" then
+			if not PALETTE_KEYS[key] then
+				fail(string.format("Token tema '%s' tidak dikenal.", tostring(key)))
+			end
+			expectType(color, "Color3", "Theme." .. key)
+			palette[key] = color
+		end
+	end
+	return palette, "Custom"
+end
+
+function DLibrary:RegisterTheme(name, overrides)
+	expectType(name, "string", "name")
+	if DLibrary.Themes[name] then
+		fail(string.format("Theme '%s' sudah ada.", name))
+	end
+	local spec = { Base = "Dark" }
+	if overrides ~= nil then
+		expectType(overrides, "table", "overrides")
+		for key, value in pairs(overrides) do
+			spec[key] = value
+		end
+	end
+	local palette = resolveTheme(spec)
+	DLibrary.Themes[name] = palette
+	return palette
 end
 
 local function make(className, props)
@@ -192,6 +308,7 @@ local function listLayout(parent, options)
 		FillDirection = options.Horizontal and Enum.FillDirection.Horizontal or Enum.FillDirection.Vertical,
 		Padding = UDim.new(0, options.Padding or 0),
 		SortOrder = Enum.SortOrder.LayoutOrder,
+		VerticalAlignment = options.VerticalAlignment or Enum.VerticalAlignment.Top,
 		Parent = parent,
 	})
 end
@@ -201,7 +318,7 @@ local function nextOrder(owner)
 	return owner._order
 end
 
---// Cleanup: menyimpan koneksi, instance, dan fungsi agar bisa dibersihkan sekaligus
+--// Cleanup: koneksi, instance, fungsi, atau janitor lain
 local function newJanitor()
 	local items = {}
 	local janitor = {}
@@ -243,7 +360,7 @@ local function tween(window, instance, goal, duration)
 	return running
 end
 
---// Menjalankan callback user dengan aman; error callback tidak merusak library
+--// Callback user dijalankan dengan pcall; error callback tidak merusak library
 local function safeCall(window, label, callback, ...)
 	if window._destroyed or callback == nil then
 		return
@@ -254,7 +371,7 @@ local function safeCall(window, label, callback, ...)
 	end
 end
 
---// Theme application
+--// Theme: setiap instance terdaftar dan ikut berubah saat tema diganti
 local function paint(window, instance, property, token)
 	local resolve = token
 	if typeof(token) ~= "function" then
@@ -310,17 +427,18 @@ local function textLabel(window, parent, props)
 	return label
 end
 
---// Logo: dibuat dari UI Roblox (rounded square, gradien merah-kuning, kilap).
---// Jika LogoImage diisi rbxassetid, gambar itu yang dipakai.
+--// Logo/ikon: kotak gelap berkilap. Jika imageId ada, gambar itu yang tampil.
+--// Jika tidak, huruf D dengan gradien merah-kuning.
 local function decorateLogo(window, container, radius, imageId, strokeColor)
 	container.BackgroundColor3 = LOGO_BACKGROUND
+	container.BackgroundTransparency = 0
 	container.ClipsDescendants = true
 	corner(container, radius)
 	stroke(window, container, strokeColor or LOGO_STROKE)
 
 	if imageId then
 		make("ImageLabel", {
-			Name = "LogoImage",
+			Name = "IconImage",
 			BackgroundTransparency = 1,
 			Image = imageId,
 			ScaleType = Enum.ScaleType.Fit,
@@ -354,15 +472,89 @@ local function decorateLogo(window, container, radius, imageId, strokeColor)
 	make("UIGradient", { Transparency = GLOSS_GRADIENT, Rotation = 90, Parent = gloss })
 end
 
---// Component helpers
+local function buildIcon(window, parent, imageId, size, radius, order)
+	local holder = make("Frame", {
+		Name = "Icon",
+		Size = UDim2.fromOffset(size, size),
+		BackgroundTransparency = 1,
+		LayoutOrder = order or 0,
+		Parent = parent,
+	})
+	decorateLogo(window, holder, radius, imageId)
+	return holder
+end
+
+--// Efek sentuh: tombol mengecil sedikit saat ditekan
+local function pressable(window, object)
+	local scale = make("UIScale", { Scale = 1, Parent = object })
+	object.InputBegan:Connect(function(input)
+		if isPointer(input) then
+			tween(window, scale, { Scale = 0.97 }, FAST_TIME)
+		end
+	end)
+	object.InputEnded:Connect(function(input)
+		if isPointer(input) then
+			tween(window, scale, { Scale = 1 }, FAST_TIME)
+		end
+	end)
+end
+
+--// Efek hover untuk mouse: warna sedikit lebih terang saat kursor di atas objek
+local function hoverable(window, object, token)
+	local hovered = false
+	local function colorFor(palette, lit)
+		local base = palette[token]
+		if lit then
+			return base:Lerp(Color3.new(1, 1, 1), 0.07)
+		end
+		return base
+	end
+	paint(window, object, "BackgroundColor3", function(palette)
+		return colorFor(palette, hovered)
+	end)
+	object.MouseEnter:Connect(function()
+		hovered = true
+		tween(window, object, { BackgroundColor3 = colorFor(window._palette, true) }, FAST_TIME)
+	end)
+	object.MouseLeave:Connect(function()
+		hovered = false
+		tween(window, object, { BackgroundColor3 = colorFor(window._palette, false) }, FAST_TIME)
+	end)
+end
+
+--// Flags: nilai widget yang bisa dibaca dan diatur dari luar
+local function checkFlag(window, flag)
+	if flag == nil then
+		return
+	end
+	expectType(flag, "string", "Flag")
+	if window._flags[flag] then
+		fail(string.format("Flag '%s' sudah dipakai.", flag))
+	end
+end
+
+local function attachFlag(window, config, widget)
+	if config.Flag == nil then
+		return
+	end
+	window._flags[config.Flag] = {
+		get = function()
+			return widget:GetValue()
+		end,
+		set = function(value, silent)
+			widget:SetValue(value, silent)
+		end,
+	}
+end
+
 local function widgetJanitor(window)
 	local janitor = newJanitor()
 	window._janitor:Add(janitor)
 	return janitor
 end
 
---// Baris standar: judul + deskripsi di kiri, kontrol di kanan.
---// Jika Interactive, seluruh baris menjadi tombol sehingga area sentuh besar.
+--// Baris standar: judul dan deskripsi di kiri, kontrol di kanan.
+--// Jika Interactive, seluruh baris menjadi tombol dengan efek tekan.
 local function createRow(window, parent, options)
 	local interactive = options.Interactive == true
 	local rowProps = {
@@ -381,19 +573,22 @@ local function createRow(window, parent, options)
 
 	if options.Filled then
 		row.BackgroundTransparency = 0
-		paint(window, row, "BackgroundColor3", "SurfaceRaised")
-		corner(row, 8)
-		padding(row, 12, 8)
+		hoverable(options.Window, row, "SurfaceRaised")
+		corner(row, 10)
+		padding(row, 14, 10)
+	end
+	if interactive then
+		pressable(options.Window, row)
 	end
 
 	local controlWidth = options.ControlWidth or 0
 	local hasControl = controlWidth > 0
-	listLayout(row, { Horizontal = true, Padding = 10 })
+	listLayout(row, { Horizontal = true, Padding = 12, VerticalAlignment = Enum.VerticalAlignment.Center })
 
 	local info = make("Frame", {
 		Name = "Info",
 		BackgroundTransparency = 1,
-		Size = UDim2.new(1, -(hasControl and controlWidth + 10 or 0), 0, 0),
+		Size = UDim2.new(1, -(hasControl and controlWidth + 12 or 0), 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		LayoutOrder = 1,
 		Parent = row,
@@ -445,6 +640,7 @@ local function buildSlider(window, parent, cfg, janitor)
 	local minValue = cfg.Min or 0
 	local maxValue = cfg.Max or 100
 	local step = cfg.Step or 1
+	local suffix = optionalString(cfg.Suffix, "Suffix", "")
 	expectType(minValue, "number", "Min")
 	expectType(maxValue, "number", "Max")
 	expectType(step, "number", "Step")
@@ -471,7 +667,7 @@ local function buildSlider(window, parent, cfg, janitor)
 		LayoutOrder = cfg.Order or 0,
 		Parent = parent,
 	})
-	listLayout(root, { Padding = 4 })
+	listLayout(root, { Padding = 6 })
 
 	local header = make("Frame", {
 		Name = "Header",
@@ -485,7 +681,7 @@ local function buildSlider(window, parent, cfg, janitor)
 		Text = title,
 		Font = Enum.Font.GothamMedium,
 		TextSize = 14,
-		Size = UDim2.new(1, -80, 1, 0),
+		Size = UDim2.new(1, -90, 1, 0),
 		Wrapped = false,
 		Truncate = Enum.TextTruncate.AtEnd,
 	})
@@ -495,8 +691,8 @@ local function buildSlider(window, parent, cfg, janitor)
 		Font = Enum.Font.GothamBold,
 		TextSize = 13,
 		AlignX = Enum.TextXAlignment.Right,
-		Size = UDim2.new(0, 80, 1, 0),
-		Position = UDim2.new(1, -80, 0, 0),
+		Size = UDim2.new(0, 90, 1, 0),
+		Position = UDim2.new(1, -90, 0, 0),
 		Wrapped = false,
 		Color = "Accent",
 	})
@@ -522,16 +718,25 @@ local function buildSlider(window, parent, cfg, janitor)
 	paint(window, fill, "BackgroundColor3", "Accent")
 	local knob = make("Frame", {
 		Name = "Knob",
-		Size = UDim2.fromOffset(16, 16),
+		Size = UDim2.fromOffset(18, 18),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0, 0, 0.5, 0),
 		Parent = track,
 	})
-	corner(knob, 8)
+	corner(knob, 9)
 	paint(window, knob, "BackgroundColor3", "Knob")
+	stroke(window, knob, "Border")
 
 	local value = defaultValue
 	local dragging = false
+	local lockedScroller = nil
+
+	local function unlockScroll()
+		if lockedScroller then
+			lockedScroller.ScrollingEnabled = true
+			lockedScroller = nil
+		end
+	end
 
 	local function snap(number)
 		local steps = math.floor((number - minValue) / step + 0.5)
@@ -540,7 +745,7 @@ local function buildSlider(window, parent, cfg, janitor)
 	end
 
 	local function formatValue(number)
-		return tostring(math.floor(number * 100 + 0.5) / 100)
+		return tostring(math.floor(number * 100 + 0.5) / 100) .. suffix
 	end
 
 	local function render()
@@ -569,10 +774,17 @@ local function buildSlider(window, parent, cfg, janitor)
 	end
 
 	render()
+	janitor:Add(unlockScroll)
 
 	janitor:Add(track.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if isPointer(input) then
 			dragging = true
+			-- Kunci gulir halaman selama slider digeser agar tidak bentrok di layar sentuh
+			local scroller = track:FindFirstAncestorOfClass("ScrollingFrame")
+			if scroller and not lockedScroller then
+				scroller.ScrollingEnabled = false
+				lockedScroller = scroller
+			end
 			setFromPosition(input.Position.X)
 		end
 	end))
@@ -582,8 +794,9 @@ local function buildSlider(window, parent, cfg, janitor)
 		end
 	end))
 	janitor:Add(UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if isPointer(input) then
 			dragging = false
+			unlockScroll()
 		end
 	end))
 
@@ -596,12 +809,14 @@ local function buildSlider(window, parent, cfg, janitor)
 	}
 end
 
---// Window
-local function themeOf(window)
-	return window._palette
-end
-
+--// Window: ukuran dan posisi
 function Window:_viewport()
+	local ok, size = pcall(function()
+		return self._gui.AbsoluteSize
+	end)
+	if ok and size.X > 0 and size.Y > 0 then
+		return size
+	end
 	local camera = Workspace.CurrentCamera
 	if camera then
 		return camera.ViewportSize
@@ -647,7 +862,7 @@ function Window:_layout()
 	self._frame.Size = UDim2.fromOffset(width, self._collapsed and TITLE_HEIGHT or height)
 	self._body.Visible = not self._collapsed
 
-	local tabPadding = compact and 4 or 8
+	local tabPadding = compact and 6 or 10
 	self._tabPad.PaddingTop = UDim.new(0, tabPadding)
 	self._tabPad.PaddingBottom = UDim.new(0, tabPadding)
 
@@ -681,6 +896,7 @@ function Window:_layout()
 	applyTheme(self)
 end
 
+--// Window: kontrol
 function Window:Show()
 	assertAlive(self)
 	self._open = true
@@ -721,79 +937,92 @@ function Window:Restore()
 	self:_layout()
 end
 
-function Window:SetTheme(name)
+function Window:SetTitle(text)
 	assertAlive(self)
-	expectType(name, "string", "Theme")
-	local palette = DLibrary.Themes[name]
-	if not palette then
-		fail(string.format("Theme '%s' tidak dikenal. Pilihan: %s.", name, table.concat(themeNames(), ", ")))
-	end
-	self._theme = name
+	expectType(text, "string", "Title")
+	self._titleLabel.Text = text
+end
+
+function Window:SetSubtitle(text)
+	assertAlive(self)
+	expectType(text, "string", "Subtitle")
+	self._subtitleLabel.Text = text
+end
+
+function Window:SetTheme(theme)
+	assertAlive(self)
+	local palette = resolveTheme(theme)
 	self._palette = palette
 	applyTheme(self)
 end
 
+--// Flags
+function Window:GetFlag(name)
+	assertAlive(self)
+	expectType(name, "string", "Flag")
+	local entry = self._flags[name]
+	if not entry then
+		fail(string.format("Flag '%s' tidak ditemukan.", name))
+	end
+	return entry.get()
+end
+
+function Window:SetFlag(name, value, silent)
+	assertAlive(self)
+	expectType(name, "string", "Flag")
+	local entry = self._flags[name]
+	if not entry then
+		fail(string.format("Flag '%s' tidak ditemukan.", name))
+	end
+	entry.set(value, silent)
+end
+
+function Window:GetFlags()
+	assertAlive(self)
+	local snapshot = {}
+	for name, entry in pairs(self._flags) do
+		snapshot[name] = entry.get()
+	end
+	return snapshot
+end
+
+--// Tab
 function Window:AddTab(config)
 	assertAlive(self)
 	config = readConfig(config)
 	local title = requireString(config.Title, "Title")
-	local icon = optionalString(config.Icon, "Icon", nil)
+	local imageId = resolveIcon(config.Icon, "Icon")
 
 	local tab = setmetatable({ _window = self, _active = false, _order = 0 }, Tab)
 
 	local button = make("TextButton", {
 		Name = "Tab_" .. title,
-		Size = UDim2.new(1, 0, 0, 36),
+		Size = UDim2.new(1, 0, 0, 38),
 		BackgroundTransparency = 1,
 		AutoButtonColor = false,
 		Text = "",
 		LayoutOrder = nextOrder(self),
 		Parent = self._tabBar,
 	})
-	corner(button, 8)
-	paint(self, button, "BackgroundColor3", "SurfaceRaised")
+	corner(button, 9)
+	hoverable(self, button, "SurfaceRaised")
+	pressable(self, button)
 
 	local indicator = make("Frame", { Name = "Indicator", Visible = false, Parent = button })
 	paint(self, indicator, "BackgroundColor3", "Accent")
 	corner(indicator, 2)
 
-	local iconColor = function(palette)
-		return tab._active and palette.Accent or palette.TextSecondary
-	end
-	local iconObject
-	local isAsset = icon ~= nil and (string.sub(icon, 1, 11) == "rbxassetid:" or string.sub(icon, 1, 9) == "rbxasset:")
-	if isAsset then
-		iconObject = make("ImageLabel", {
-			Name = "Icon",
-			BackgroundTransparency = 1,
-			Image = icon,
-			Size = UDim2.fromOffset(18, 18),
-			Position = UDim2.new(0, 12, 0.5, -9),
-			Parent = button,
-		})
-		paint(self, iconObject, "ImageColor3", iconColor)
-	else
-		local glyph = string.upper(string.sub(icon or title, 1, 1))
-		iconObject = textLabel(self, button, {
-			Name = "Icon",
-			Text = glyph,
-			Font = Enum.Font.GothamBold,
-			TextSize = 12,
-			AlignX = Enum.TextXAlignment.Center,
-			Wrapped = false,
-			Size = UDim2.fromOffset(18, 18),
-			Position = UDim2.new(0, 12, 0.5, -9),
-			Color = iconColor,
-		})
-	end
+	-- Ikon tab: URL kustom jika ada, logo D jika tidak
+	local icon = buildIcon(self, button, imageId, 24, 7)
+	icon.Position = UDim2.fromOffset(10, 7)
 
 	local label = textLabel(self, button, {
 		Name = "Label",
 		Text = title,
 		Font = Enum.Font.GothamMedium,
 		TextSize = 13,
-		Size = UDim2.new(1, -44, 1, 0),
-		Position = UDim2.fromOffset(38, 0),
+		Size = UDim2.new(1, -46, 1, 0),
+		Position = UDim2.fromOffset(42, 0),
 		Wrapped = false,
 		Truncate = Enum.TextTruncate.AtEnd,
 		Color = function(palette)
@@ -813,13 +1042,13 @@ function Window:AddTab(config)
 		Parent = self._content,
 	})
 	paint(self, page, "ScrollBarImageColor3", "Border")
-	padding(page, 12, 12)
-	listLayout(page, { Padding = 10 })
+	padding(page, 14, 14)
+	listLayout(page, { Padding = 12 })
 
 	tab._button = button
 	tab._indicator = indicator
 	tab._label = label
-	tab._icon = iconObject
+	tab._icon = icon
 	tab._page = page
 	table.insert(self._tabs, tab)
 
@@ -834,214 +1063,13 @@ function Window:AddTab(config)
 	return tab
 end
 
-function Window:Notify(config)
-	assertAlive(self)
-	config = readConfig(config)
-	local title = optionalString(config.Title, "Title", "Notification")
-	local content = optionalString(config.Content, "Content", "")
-	local duration = config.Duration or 4
-	expectType(duration, "number", "Duration")
-	if duration <= 0 then
-		fail("'Duration' harus lebih besar dari 0.")
-	end
-	duration = math.min(duration, MAX_NOTIFICATION_TIME)
-
-	local item = make("Frame", {
-		Name = "Notification",
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		LayoutOrder = nextOrder(self),
-		Parent = self._notifyStack,
-	})
-	paint(self, item, "BackgroundColor3", "SurfaceRaised")
-	corner(item, 10)
-	stroke(self, item, "Border")
-	padding(item, 12, 10)
-	listLayout(item, { Padding = 4 })
-
-	textLabel(self, item, {
-		Name = "Title",
-		Text = title,
-		Font = Enum.Font.GothamBold,
-		TextSize = 14,
-		Size = UDim2.new(1, 0, 0, 0),
-		AutoY = true,
-		Color = "Accent",
-		Order = 1,
-	})
-	if content ~= "" then
-		textLabel(self, item, {
-			Name = "Content",
-			Text = content,
-			TextSize = 13,
-			Color = "TextSecondary",
-			Size = UDim2.new(1, 0, 0, 0),
-			AutoY = true,
-			Order = 2,
-		})
-	end
-
-	table.insert(self._notes, item)
-	while #self._notes > MAX_NOTIFICATIONS do
-		local oldest = table.remove(self._notes, 1)
-		if oldest then
-			oldest:Destroy()
-		end
-	end
-
-	task.delay(duration, function()
-		local index = table.find(self._notes, item)
-		if index then
-			table.remove(self._notes, index)
-		end
-		if item.Parent then
-			item:Destroy()
-		end
-	end)
-	return item
-end
-
-function Window:Dialog(config)
-	assertAlive(self)
-	config = readConfig(config)
-	local title = optionalString(config.Title, "Title", "Dialog")
-	local content = optionalString(config.Content, "Content", "")
-	local confirmText = optionalString(config.ConfirmText, "ConfirmText", "Confirm")
-	local cancelText = optionalString(config.CancelText, "CancelText", "Cancel")
-	local onConfirm = optionalCallback(config.OnConfirm, "OnConfirm")
-	local onCancel = optionalCallback(config.OnCancel, "OnCancel")
-
-	local overlay = make("Frame", {
-		Name = "DialogOverlay",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Color3.new(0, 0, 0),
-		BackgroundTransparency = 0.45,
-		Active = true,
-		ZIndex = 20,
-		Parent = self._frame,
-	})
-	corner(overlay, 12)
-
-	local card = make("Frame", {
-		Name = "Card",
-		Size = UDim2.new(1, -32, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		ZIndex = 21,
-		Parent = overlay,
-	})
-	make("UISizeConstraint", { MaxSize = Vector2.new(340, 10000), Parent = card })
-	paint(self, card, "BackgroundColor3", "Surface")
-	corner(card, 12)
-	stroke(self, card, "Border")
-	padding(card, 16, 16)
-	listLayout(card, { Padding = 12 })
-
-	textLabel(self, card, {
-		Name = "Title",
-		Text = title,
-		Font = Enum.Font.GothamBold,
-		TextSize = 16,
-		Size = UDim2.new(1, 0, 0, 0),
-		AutoY = true,
-		Order = 1,
-	})
-	if content ~= "" then
-		textLabel(self, card, {
-			Name = "Content",
-			Text = content,
-			TextSize = 13,
-			Color = "TextSecondary",
-			Size = UDim2.new(1, 0, 0, 0),
-			AutoY = true,
-			Order = 2,
-		})
-	end
-
-	local buttons = make("Frame", {
-		Name = "Buttons",
-		BackgroundTransparency = 1,
-		Size = UDim2.new(1, 0, 0, 36),
-		LayoutOrder = 3,
-		Parent = card,
-	})
-	listLayout(buttons, { Horizontal = true, Padding = 8 })
-
-	local function makeButton(text, primary, order)
-		local button = make("TextButton", {
-			Size = UDim2.new(0.5, -4, 1, 0),
-			AutoButtonColor = false,
-			Text = text,
-			Font = Enum.Font.GothamBold,
-			TextSize = 13,
-			LayoutOrder = order,
-			Parent = buttons,
-		})
-		corner(button, 8)
-		if primary then
-			paint(self, button, "BackgroundColor3", "Accent")
-			paint(self, button, "TextColor3", "OnAccent")
-		else
-			paint(self, button, "BackgroundColor3", "SurfaceRaised")
-			paint(self, button, "TextColor3", "TextPrimary")
-		end
-		return button
-	end
-
-	local cancelButton = makeButton(cancelText, false, 1)
-	local confirmButton = makeButton(confirmText, true, 2)
-
-	local closed = false
-	local function close()
-		if closed then
-			return
-		end
-		closed = true
-		overlay:Destroy()
-	end
-
-	cancelButton.Activated:Connect(function()
-		close()
-		safeCall(self, "Dialog:Cancel", onCancel)
-	end)
-	confirmButton.Activated:Connect(function()
-		close()
-		safeCall(self, "Dialog:Confirm", onConfirm)
-	end)
-
-	return {
-		Close = function()
-			close()
-		end,
-	}
-end
-
-function Window:Destroy()
-	if self._destroyed then
-		return
-	end
-	self._destroyed = true
-	for _, running in pairs(self._tweens) do
-		running:Cancel()
-	end
-	self._janitor:Clean()
-	self._themed = {}
-	self._tabs = {}
-	self._notes = {}
-	if DLibrary._active == self then
-		DLibrary._active = nil
-	end
-end
-
---// Tab
 function Tab:_applyLayout(compact)
 	if compact then
-		self._button.Size = UDim2.fromOffset(120, 36)
+		self._button.Size = UDim2.fromOffset(132, 38)
 		self._indicator.Size = UDim2.new(0.6, 0, 0, 3)
 		self._indicator.Position = UDim2.new(0.2, 0, 1, -3)
 	else
-		self._button.Size = UDim2.new(1, 0, 0, 36)
+		self._button.Size = UDim2.new(1, 0, 0, 38)
 		self._indicator.Size = UDim2.fromOffset(3, 18)
 		self._indicator.Position = UDim2.new(0, 0, 0.5, -9)
 	end
@@ -1052,10 +1080,16 @@ function Tab:Select()
 	assertAlive(window)
 	for _, other in ipairs(window._tabs) do
 		local active = other == self
+		local wasVisible = other._page.Visible
 		other._active = active
 		other._page.Visible = active
 		other._indicator.Visible = active
 		other._button.BackgroundTransparency = active and 0 or 1
+		if active and not wasVisible then
+			-- Halaman baru meluncur masuk dengan halus
+			other._page.Position = UDim2.fromOffset(18, 0)
+			tween(window, other._page, { Position = UDim2.new() }, ANIM_TIME)
+		end
 	end
 	window._activeTab = self
 	applyTheme(window)
@@ -1079,16 +1113,16 @@ function Tab:AddSection(config)
 		Parent = self._page,
 	})
 	paint(window, block, "BackgroundColor3", "Surface")
-	corner(block, 10)
+	corner(block, 12)
 	stroke(window, block, "Border")
-	padding(block, 12, 12)
-	listLayout(block, { Padding = 8 })
+	padding(block, 14, 14)
+	listLayout(block, { Padding = 10 })
 
 	textLabel(window, block, {
 		Name = "Header",
 		Text = title,
 		Font = Enum.Font.GothamBold,
-		TextSize = 14,
+		TextSize = 15,
 		Size = UDim2.new(1, 0, 0, 22),
 		Wrapped = false,
 		Truncate = Enum.TextTruncate.AtEnd,
@@ -1103,12 +1137,12 @@ function Tab:AddSection(config)
 		LayoutOrder = 2,
 		Parent = block,
 	})
-	listLayout(body, { Padding = 8 })
+	listLayout(body, { Padding = 10 })
 
 	return setmetatable({ _window = window, _body = body, _order = 0 }, Section)
 end
 
---// Widgets (dipasang di Section)
+--// Section: widget
 function Section:AddLabel(config)
 	config = readConfig(config)
 	local label = textLabel(self._window, self._body, {
@@ -1198,6 +1232,7 @@ function Section:AddButton(config)
 	local title = requireString(config.Title, "Title")
 	local callback = optionalCallback(config.Callback, "Callback")
 	local row = createRow(window, self._body, {
+		Window = window,
 		Order = nextOrder(self),
 		Title = title,
 		Description = optionalString(config.Description, "Description", nil),
@@ -1226,28 +1261,30 @@ function Section:AddToggle(config)
 	end
 	expectType(value, "boolean", "Default")
 	local callback = optionalCallback(config.Callback, "Callback")
+	checkFlag(window, config.Flag)
 
 	local row = createRow(window, self._body, {
+		Window = window,
 		Order = nextOrder(self),
 		Title = title,
 		Description = optionalString(config.Description, "Description", nil),
 		Interactive = true,
-		ControlWidth = 44,
+		ControlWidth = 46,
 	})
 	local track = make("Frame", {
 		Name = "Track",
-		Size = UDim2.fromOffset(44, 24),
-		Position = UDim2.new(0, 0, 0.5, -12),
+		Size = UDim2.fromOffset(46, 26),
+		Position = UDim2.new(0, 0, 0.5, -13),
 		Parent = row.Control,
 	})
-	corner(track, 12)
+	corner(track, 13)
 	local knob = make("Frame", {
 		Name = "Knob",
-		Size = UDim2.fromOffset(18, 18),
+		Size = UDim2.fromOffset(20, 20),
 		Position = UDim2.fromOffset(3, 3),
 		Parent = track,
 	})
-	corner(knob, 9)
+	corner(knob, 10)
 	paint(window, knob, "BackgroundColor3", "Knob")
 	paint(window, track, "BackgroundColor3", function(palette)
 		return value and palette.Accent or palette.Border
@@ -1294,6 +1331,7 @@ function Section:AddToggle(config)
 		janitor:Clean()
 		row.Row:Destroy()
 	end
+	attachFlag(window, config, widget)
 	return widget
 end
 
@@ -1302,6 +1340,7 @@ function Section:AddSlider(config)
 	local window = self._window
 	local title = optionalString(config.Title, "Title", "Slider")
 	local callback = optionalCallback(config.Callback, "Callback")
+	checkFlag(window, config.Flag)
 	local janitor = widgetJanitor(window)
 
 	local slider = buildSlider(window, self._body, {
@@ -1309,6 +1348,7 @@ function Section:AddSlider(config)
 		Min = config.Min,
 		Max = config.Max,
 		Step = config.Step,
+		Suffix = config.Suffix,
 		Default = config.Default,
 		Order = nextOrder(self),
 		OnChanged = function(newValue)
@@ -1328,6 +1368,7 @@ function Section:AddSlider(config)
 		janitor:Clean()
 		slider.Root:Destroy()
 	end
+	attachFlag(window, config, widget)
 	return widget
 end
 
@@ -1348,6 +1389,7 @@ function Section:AddDropdown(config)
 		fail(string.format("'Default' (%s) tidak ada di 'Options'.", value))
 	end
 	local callback = optionalCallback(config.Callback, "Callback")
+	checkFlag(window, config.Flag)
 	local janitor = widgetJanitor(window)
 
 	local container = make("Frame", {
@@ -1361,31 +1403,32 @@ function Section:AddDropdown(config)
 	listLayout(container, { Padding = 6 })
 
 	local row = createRow(window, container, {
+		Window = window,
 		Order = 1,
 		Title = title,
 		Description = optionalString(config.Description, "Description", nil),
 		Interactive = true,
-		ControlWidth = 150,
+		ControlWidth = 160,
 	})
 	local box = make("Frame", { Name = "Box", Size = UDim2.new(1, 0, 1, 0), Parent = row.Control })
-	corner(box, 8)
+	corner(box, 9)
 	paint(window, box, "BackgroundColor3", "SurfaceRaised")
 	stroke(window, box, "Border")
 	local valueLabel = textLabel(window, box, {
 		Name = "Value",
 		Text = value,
 		TextSize = 13,
-		Size = UDim2.new(1, -20, 1, 0),
-		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -24, 1, 0),
+		Position = UDim2.fromOffset(12, 0),
 		Wrapped = false,
 		Truncate = Enum.TextTruncate.AtEnd,
 	})
 
-	local rowHeight = 30
+	local rowHeight = 34
 	local list = make("ScrollingFrame", {
 		Name = "Options",
 		Visible = false,
-		Size = UDim2.new(1, 0, 0, math.min(#options, 5) * (rowHeight + 2) + 8),
+		Size = UDim2.new(1, 0, 0, math.min(#options, 5) * (rowHeight + 2) + 10),
 		CanvasSize = UDim2.new(),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollBarThickness = 3,
@@ -1393,10 +1436,10 @@ function Section:AddDropdown(config)
 		Parent = container,
 	})
 	paint(window, list, "BackgroundColor3", "SurfaceRaised")
-	corner(list, 8)
+	corner(list, 9)
 	stroke(window, list, "Border")
 	paint(window, list, "ScrollBarImageColor3", "TextSecondary")
-	padding(list, 4, 4)
+	padding(list, 5, 5)
 	listLayout(list, { Padding = 2 })
 
 	local function choose(option, silent)
@@ -1420,11 +1463,12 @@ function Section:AddDropdown(config)
 			AutoButtonColor = false,
 			Text = option,
 			Font = Enum.Font.Gotham,
-			TextSize = 13,
+			TextSize = 14,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			LayoutOrder = index,
 			Parent = list,
 		})
+		corner(item, 7)
 		padding(item, 10, 0)
 		paint(window, item, "TextColor3", function(palette)
 			return option == value and palette.Accent or palette.TextPrimary
@@ -1453,6 +1497,7 @@ function Section:AddDropdown(config)
 		janitor:Clean()
 		container:Destroy()
 	end
+	attachFlag(window, config, widget)
 	return widget
 end
 
@@ -1475,13 +1520,15 @@ function Section:AddInput(config)
 		fail("'Default' harus berupa angka karena 'Numeric' aktif.")
 	end
 	local callback = optionalCallback(config.Callback, "Callback")
+	checkFlag(window, config.Flag)
 	local janitor = widgetJanitor(window)
 
 	local row = createRow(window, self._body, {
+		Window = window,
 		Order = nextOrder(self),
 		Title = title,
 		Description = optionalString(config.Description, "Description", nil),
-		ControlWidth = 150,
+		ControlWidth = 160,
 	})
 	local box = make("TextBox", {
 		Name = "Box",
@@ -1490,16 +1537,16 @@ function Section:AddInput(config)
 		PlaceholderText = placeholder,
 		ClearTextOnFocus = false,
 		Font = Enum.Font.Gotham,
-		TextSize = 13,
+		TextSize = 14,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = row.Control,
 	})
-	corner(box, 8)
+	corner(box, 9)
 	paint(window, box, "BackgroundColor3", "SurfaceRaised")
 	paint(window, box, "TextColor3", "TextPrimary")
 	paint(window, box, "PlaceholderColor3", "TextSecondary")
 	stroke(window, box, "Border")
-	padding(box, 10, 0)
+	padding(box, 12, 0)
 
 	janitor:Add(box.FocusLost:Connect(function()
 		local text = box.Text
@@ -1543,6 +1590,7 @@ function Section:AddInput(config)
 		janitor:Clean()
 		row.Row:Destroy()
 	end
+	attachFlag(window, config, widget)
 	return widget
 end
 
@@ -1556,18 +1604,20 @@ function Section:AddKeybind(config)
 	end
 	local callback = optionalCallback(config.Callback, "Callback")
 	local onChanged = optionalCallback(config.OnChanged, "OnChanged")
+	checkFlag(window, config.Flag)
 	local janitor = widgetJanitor(window)
 	local listening = false
 
 	local row = createRow(window, self._body, {
+		Window = window,
 		Order = nextOrder(self),
 		Title = title,
 		Description = optionalString(config.Description, "Description", nil),
 		Interactive = true,
-		ControlWidth = 130,
+		ControlWidth = 140,
 	})
 	local box = make("Frame", { Name = "Box", Size = UDim2.new(1, 0, 1, 0), Parent = row.Control })
-	corner(box, 8)
+	corner(box, 9)
 	paint(window, box, "BackgroundColor3", "SurfaceRaised")
 	stroke(window, box, function(palette)
 		return listening and palette.Accent or palette.Border
@@ -1584,7 +1634,7 @@ function Section:AddKeybind(config)
 
 	local function refresh()
 		if listening then
-			keyLabel.Text = "Tekan tombol"
+			keyLabel.Text = "Tekan tombol..."
 		elseif value then
 			keyLabel.Text = value.Name
 		else
@@ -1653,6 +1703,7 @@ function Section:AddKeybind(config)
 		janitor:Clean()
 		row.Row:Destroy()
 	end
+	attachFlag(window, config, widget)
 	return widget
 end
 
@@ -1663,6 +1714,7 @@ function Section:AddColorPicker(config)
 	local color = config.Default or Color3.fromRGB(255, 182, 41)
 	expectType(color, "Color3", "Default")
 	local callback = optionalCallback(config.Callback, "Callback")
+	checkFlag(window, config.Flag)
 	local janitor = widgetJanitor(window)
 
 	local initialHue, initialSat, initialVal = color:ToHSV()
@@ -1678,20 +1730,21 @@ function Section:AddColorPicker(config)
 	listLayout(container, { Padding = 6 })
 
 	local row = createRow(window, container, {
+		Window = window,
 		Order = 1,
 		Title = title,
 		Description = optionalString(config.Description, "Description", nil),
 		Interactive = true,
-		ControlWidth = 44,
+		ControlWidth = 46,
 	})
 	local swatch = make("Frame", {
 		Name = "Swatch",
-		Size = UDim2.fromOffset(44, 24),
-		Position = UDim2.new(0, 0, 0.5, -12),
+		Size = UDim2.fromOffset(46, 26),
+		Position = UDim2.new(0, 0, 0.5, -13),
 		BackgroundColor3 = color,
 		Parent = row.Control,
 	})
-	corner(swatch, 8)
+	corner(swatch, 9)
 	stroke(window, swatch, "Border")
 
 	local panel = make("Frame", {
@@ -1703,19 +1756,19 @@ function Section:AddColorPicker(config)
 		Parent = container,
 	})
 	paint(window, panel, "BackgroundColor3", "SurfaceRaised")
-	corner(panel, 8)
+	corner(panel, 9)
 	stroke(window, panel, "Border")
-	padding(panel, 10, 10)
+	padding(panel, 12, 12)
 	listLayout(panel, { Padding = 8 })
 
 	local preview = make("Frame", {
 		Name = "Preview",
-		Size = UDim2.new(1, 0, 0, 28),
+		Size = UDim2.new(1, 0, 0, 30),
 		BackgroundColor3 = color,
 		LayoutOrder = 0,
 		Parent = panel,
 	})
-	corner(preview, 6)
+	corner(preview, 7)
 
 	local hueSlider, saturationSlider, brightnessSlider
 	local function currentColor()
@@ -1772,7 +1825,255 @@ function Section:AddColorPicker(config)
 		janitor:Clean()
 		container:Destroy()
 	end
+	attachFlag(window, config, widget)
 	return widget
+end
+
+--// Notifikasi
+function Window:Notify(config)
+	assertAlive(self)
+	config = readConfig(config)
+	local title = optionalString(config.Title, "Title", "Notification")
+	local content = optionalString(config.Content, "Content", "")
+	local kind = optionalString(config.Type, "Type", "info")
+	local colorToken = NOTIFY_TYPES[kind]
+	if not colorToken then
+		fail(string.format("Type '%s' tidak dikenal. Pilihan: info, success, warning, error.", kind))
+	end
+	local imageId = resolveIcon(config.Icon, "Icon")
+	local duration = config.Duration or 4
+	expectType(duration, "number", "Duration")
+	if duration <= 0 then
+		fail("'Duration' harus lebih besar dari 0.")
+	end
+	duration = math.min(duration, MAX_NOTIFICATION_TIME)
+
+	local item = make("Frame", {
+		Name = "Notification",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = nextOrder(self),
+		Parent = self._notifyStack,
+	})
+	paint(self, item, "BackgroundColor3", "SurfaceRaised")
+	corner(item, 12)
+	stroke(self, item, "Border")
+	padding(item, 12, 10)
+	listLayout(item, { Horizontal = true, Padding = 10 })
+
+	if imageId then
+		buildIcon(self, item, imageId, 30, 8, 1)
+	else
+		-- Titik berwarna sebagai penanda tipe notifikasi
+		local dotHolder = make("Frame", {
+			Name = "Marker",
+			Size = UDim2.fromOffset(10, 18),
+			BackgroundTransparency = 1,
+			LayoutOrder = 1,
+			Parent = item,
+		})
+		local dot = make("Frame", {
+			Name = "Dot",
+			Size = UDim2.fromOffset(10, 10),
+			Position = UDim2.fromOffset(0, 4),
+			Parent = dotHolder,
+		})
+		corner(dot, 5)
+		paint(self, dot, "BackgroundColor3", colorToken)
+	end
+
+	local textBlock = make("Frame", {
+		Name = "Text",
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, imageId and -40 or -20, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = 2,
+		Parent = item,
+	})
+	listLayout(textBlock, { Padding = 3 })
+	textLabel(self, textBlock, {
+		Name = "Title",
+		Text = title,
+		Font = Enum.Font.GothamBold,
+		TextSize = 14,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutoY = true,
+		Color = colorToken,
+		Order = 1,
+	})
+	if content ~= "" then
+		textLabel(self, textBlock, {
+			Name = "Content",
+			Text = content,
+			TextSize = 13,
+			Color = "TextSecondary",
+			Size = UDim2.new(1, 0, 0, 0),
+			AutoY = true,
+			Order = 2,
+		})
+	end
+
+	table.insert(self._notes, item)
+	while #self._notes > MAX_NOTIFICATIONS do
+		local oldest = table.remove(self._notes, 1)
+		if oldest then
+			oldest:Destroy()
+		end
+	end
+
+	task.delay(duration, function()
+		local index = table.find(self._notes, item)
+		if index then
+			table.remove(self._notes, index)
+		end
+		if item.Parent then
+			item:Destroy()
+		end
+	end)
+	return item
+end
+
+--// Dialog: selalu tampil di atas window; window dibuka dan diperbesar jika perlu
+function Window:Dialog(config)
+	assertAlive(self)
+	config = readConfig(config)
+	local title = optionalString(config.Title, "Title", "Dialog")
+	local content = optionalString(config.Content, "Content", "")
+	local confirmText = optionalString(config.ConfirmText, "ConfirmText", "Confirm")
+	local cancelText = optionalString(config.CancelText, "CancelText", "Cancel")
+	local onConfirm = optionalCallback(config.OnConfirm, "OnConfirm")
+	local onCancel = optionalCallback(config.OnCancel, "OnCancel")
+
+	if not self._open then
+		self:Show()
+	end
+	if self._collapsed then
+		self:Restore()
+	end
+
+	local overlay = make("Frame", {
+		Name = "DialogOverlay",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 0.45,
+		Active = true,
+		ZIndex = 20,
+		Parent = self._frame,
+	})
+	corner(overlay, 12)
+
+	local card = make("Frame", {
+		Name = "Card",
+		Size = UDim2.new(1, -32, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		ZIndex = 21,
+		Parent = overlay,
+	})
+	make("UISizeConstraint", { MaxSize = Vector2.new(360, 10000), Parent = card })
+	paint(self, card, "BackgroundColor3", "Surface")
+	corner(card, 14)
+	stroke(self, card, "Border")
+	padding(card, 18, 18)
+	listLayout(card, { Padding = 14 })
+
+	textLabel(self, card, {
+		Name = "Title",
+		Text = title,
+		Font = Enum.Font.GothamBold,
+		TextSize = 17,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutoY = true,
+		Order = 1,
+	})
+	if content ~= "" then
+		textLabel(self, card, {
+			Name = "Content",
+			Text = content,
+			TextSize = 13,
+			Color = "TextSecondary",
+			Size = UDim2.new(1, 0, 0, 0),
+			AutoY = true,
+			Order = 2,
+		})
+	end
+
+	local buttons = make("Frame", {
+		Name = "Buttons",
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 38),
+		LayoutOrder = 3,
+		Parent = card,
+	})
+	listLayout(buttons, { Horizontal = true, Padding = 10 })
+
+	local function makeButton(text, primary, order)
+		local button = make("TextButton", {
+			Size = UDim2.new(0.5, -5, 1, 0),
+			AutoButtonColor = false,
+			Text = text,
+			Font = Enum.Font.GothamBold,
+			TextSize = 14,
+			LayoutOrder = order,
+			Parent = buttons,
+		})
+		corner(button, 9)
+		if primary then
+			hoverable(self, button, "Accent")
+			paint(self, button, "TextColor3", "OnAccent")
+		else
+			hoverable(self, button, "SurfaceRaised")
+			paint(self, button, "TextColor3", "TextPrimary")
+		end
+		pressable(self, button)
+		return button
+	end
+
+	local cancelButton = makeButton(cancelText, false, 1)
+	local confirmButton = makeButton(confirmText, true, 2)
+
+	local closed = false
+	local function close()
+		if closed then
+			return
+		end
+		closed = true
+		overlay:Destroy()
+	end
+
+	cancelButton.Activated:Connect(function()
+		close()
+		safeCall(self, "Dialog:Cancel", onCancel)
+	end)
+	confirmButton.Activated:Connect(function()
+		close()
+		safeCall(self, "Dialog:Confirm", onConfirm)
+	end)
+
+	return {
+		Close = function()
+			close()
+		end,
+	}
+end
+
+function Window:Destroy()
+	if self._destroyed then
+		return
+	end
+	self._destroyed = true
+	for _, running in pairs(self._tweens) do
+		running:Cancel()
+	end
+	self._janitor:Clean()
+	self._themed = {}
+	self._tabs = {}
+	self._notes = {}
+	self._flags = {}
+	if DLibrary._active == self then
+		DLibrary._active = nil
+	end
 end
 
 --// Public API
@@ -1780,24 +2081,28 @@ function DLibrary:CreateWindow(config)
 	config = readConfig(config)
 	local title = optionalString(config.Title, "Title", "DLibrary")
 	local subtitle = optionalString(config.Subtitle, "Subtitle", "UI Library")
-	local themeName = optionalString(config.Theme, "Theme", "Dark")
-	local palette = DLibrary.Themes[themeName]
-	if not palette then
-		fail(string.format("Theme '%s' tidak dikenal. Pilihan: %s.", themeName, table.concat(themeNames(), ", ")))
-	end
+	local palette, themeName = resolveTheme(config.Theme)
 	local toggleKey = config.ToggleKey
 	if toggleKey ~= nil and not isKeyCode(toggleKey) then
 		fail("'ToggleKey' harus Enum.KeyCode atau nil.")
 	end
-	local logoImage = optionalString(config.LogoImage, "LogoImage", nil)
+	local logoImage = resolveIcon(config.LogoImage, "LogoImage")
 	local size = config.Size or BASE_WINDOW_SIZE
 	expectType(size, "Vector2", "Size")
 	local playerGui = getPlayerGui()
+
+	-- Hanya satu window utama yang aktif agar tidak ada dua logo
+	local previous = DLibrary._active
+	if previous and not previous._destroyed then
+		warn("[DLibrary] Window sebelumnya masih aktif dan akan di-destroy. DLibrary mendukung satu window utama.")
+		previous:Destroy()
+	end
 
 	local window = setmetatable({}, Window)
 	window._janitor = newJanitor()
 	window._themed = {}
 	window._tweens = setmetatable({}, { __mode = "k" })
+	window._flags = {}
 	window._theme = themeName
 	window._palette = palette
 	window._baseSize = size
@@ -1831,12 +2136,12 @@ function DLibrary:CreateWindow(config)
 		Parent = gui,
 	})
 	paint(window, frame, "BackgroundColor3", "Background")
-	corner(frame, 12)
+	corner(frame, 14)
 	stroke(window, frame, "Border")
 	window._frame = frame
 	window._scale = make("UIScale", { Scale = 1, Parent = frame })
 
-	-- Title bar: logo kecil, judul, dan tombol minimize/close
+	-- Title bar: ikon, judul, dan tombol minimize/close
 	local titleBar = make("Frame", {
 		Name = "TitleBar",
 		Active = true,
@@ -1846,52 +2151,62 @@ function DLibrary:CreateWindow(config)
 	paint(window, titleBar, "BackgroundColor3", "Surface")
 	window._titleBar = titleBar
 
-	local titleLogo = make("Frame", {
-		Name = "TitleLogo",
-		Size = UDim2.fromOffset(28, 28),
-		Position = UDim2.fromOffset(10, 8),
-		Parent = titleBar,
-	})
-	decorateLogo(window, titleLogo, 8, logoImage)
+	local titleIcon = buildIcon(window, titleBar, logoImage, 30, 9)
+	titleIcon.Position = UDim2.fromOffset(12, 8)
 
-	textLabel(window, titleBar, {
+	window._titleLabel = textLabel(window, titleBar, {
 		Name = "WindowTitle",
 		Text = title,
 		Font = Enum.Font.GothamBold,
-		TextSize = 15,
-		Size = UDim2.new(1, -150, 0, 20),
-		Position = UDim2.fromOffset(48, 5),
+		TextSize = 16,
+		Size = UDim2.new(1, -160, 0, 20),
+		Position = UDim2.fromOffset(52, 5),
 		Wrapped = false,
 		Truncate = Enum.TextTruncate.AtEnd,
 	})
-	textLabel(window, titleBar, {
+	window._subtitleLabel = textLabel(window, titleBar, {
 		Name = "WindowSubtitle",
 		Text = subtitle,
 		TextSize = 11,
 		Color = "TextSecondary",
-		Size = UDim2.new(1, -150, 0, 14),
-		Position = UDim2.fromOffset(48, 25),
+		Size = UDim2.new(1, -160, 0, 14),
+		Position = UDim2.fromOffset(52, 26),
 		Wrapped = false,
 		Truncate = Enum.TextTruncate.AtEnd,
 	})
 
-	local function titleButton(text, offsetX)
+	local function titleButton(offsetX)
 		local button = make("TextButton", {
-			Size = UDim2.fromOffset(30, 30),
+			Size = UDim2.fromOffset(32, 32),
 			Position = UDim2.new(1, offsetX, 0, 7),
 			AutoButtonColor = false,
-			BackgroundTransparency = 1,
-			Text = text,
-			Font = Enum.Font.GothamBold,
-			TextSize = 18,
+			BackgroundTransparency = 0,
+			Text = "",
 			Parent = titleBar,
 		})
-		corner(button, 8)
-		paint(window, button, "TextColor3", "TextSecondary")
+		corner(button, 9)
+		hoverable(window, button, "Surface")
+		pressable(window, button)
 		return button
 	end
-	local minimizeButton = titleButton("–", -78)
-	local closeButton = titleButton("×", -42)
+
+	local function iconBar(parent, rotation, width)
+		local bar = make("Frame", {
+			Size = UDim2.fromOffset(width, 2),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Rotation = rotation,
+			Parent = parent,
+		})
+		corner(bar, 1)
+		paint(window, bar, "BackgroundColor3", "TextSecondary")
+	end
+
+	local minimizeButton = titleButton(-80)
+	iconBar(minimizeButton, 0, 12)
+	local closeButton = titleButton(-42)
+	iconBar(closeButton, 45, 14)
+	iconBar(closeButton, -45, 14)
 
 	-- Body: sidebar tab + area konten
 	local body = make("Frame", {
@@ -1921,7 +2236,7 @@ function DLibrary:CreateWindow(config)
 		Parent = sidebar,
 	})
 	window._tabBar = tabBar
-	window._tabPad = padding(tabBar, 8, 8)
+	window._tabPad = padding(tabBar, 10, 10)
 	window._tabLayout = listLayout(tabBar, { Padding = 6 })
 
 	local divider = make("Frame", { Name = "Divider", Parent = body })
@@ -1931,7 +2246,7 @@ function DLibrary:CreateWindow(config)
 	local content = make("Frame", { Name = "Content", BackgroundTransparency = 1, Parent = body })
 	window._content = content
 
-	-- Notifikasi: berada di luar frame agar tetap terlihat walau window tertutup
+	-- Notifikasi: di luar frame agar tetap terlihat walau window tertutup
 	local notifyStack = make("Frame", {
 		Name = "Notifications",
 		BackgroundTransparency = 1,
@@ -1951,9 +2266,10 @@ function DLibrary:CreateWindow(config)
 		Text = "",
 		Parent = gui,
 	})
-	decorateLogo(window, logo, 13, logoImage, function(palette)
+	decorateLogo(window, logo, 14, logoImage, function(palette)
 		return window._open and palette.Accent or LOGO_STROKE
 	end)
+	pressable(window, logo)
 	window._logo = logo
 
 	-- Koneksi
@@ -1975,7 +2291,7 @@ function DLibrary:CreateWindow(config)
 	local dragStart = Vector2.new(0, 0)
 	local startPos = Vector2.new(0, 0)
 	window._janitor:Add(titleBar.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if isPointer(input) then
 			dragging = true
 			dragStart = input.Position
 			startPos = window._pos
@@ -2015,6 +2331,14 @@ function DLibrary:CreateWindow(config)
 		end))
 	end
 
+	local sizeOk = pcall(function()
+		window._janitor:Add(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			window:_layout()
+		end))
+	end)
+	if not sizeOk then
+		warn("[DLibrary] Perubahan ukuran layar memakai ViewportSize kamera.")
+	end
 	local camera = Workspace.CurrentCamera
 	if camera then
 		window._janitor:Add(camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
